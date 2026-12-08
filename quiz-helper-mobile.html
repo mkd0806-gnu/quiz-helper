@@ -1,0 +1,396 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>모바일 카메라 퀴즈 풀이 도우미 (Gemini)</title>
+<style>
+  :root { --bg:#f4f6f9; --card:#ffffff; --text:#181b20; --sub:#64748b; --line:#e2e8f0; --accent:#2563eb; --ok:#059669; --err:#dc2626; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#111317; --card:#1a1d24; --text:#f1f5f9; --sub:#94a3b8; --line:#2d333f; --accent:#60a5fa; --ok:#34d399; --err:#f87171; }
+  }
+  * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  body { margin:0; font-family:-apple-system,"Apple SD Gothic Neo","Malgun Gothic",sans-serif; background:var(--bg); color:var(--text); line-height:1.5; padding-bottom:32px; }
+  .wrap { max-width:540px; margin:0 auto; padding:14px; }
+  header { display:flex; justify-content:space-between; align-items:center; margin-bottom:12px; }
+  h1 { font-size:18px; margin:0; }
+  .badge { font-size:11px; padding:3px 8px; border-radius:999px; background:var(--card); border:1px solid var(--line); color:var(--sub); }
+
+  .cam-box { position:relative; width:100%; aspect-ratio:4/3; background:#000; border-radius:14px; overflow:hidden; border:1px solid var(--line); }
+  video { width:100%; height:100%; object-fit:cover; display:block; }
+  .guide { position:absolute; inset:14%; border:2px dashed rgba(255,255,255,0.45); border-radius:10px; pointer-events:none; }
+  .guide-label { position:absolute; bottom:10px; left:50%; transform:translateX(-50%); background:rgba(0,0,0,0.6); color:#fff; font-size:11px; padding:3px 10px; border-radius:999px; white-space:nowrap; pointer-events:none; }
+
+  .controls { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-top:10px; }
+  button, .file-btn {
+    padding:12px 14px; border:1px solid var(--line); border-radius:12px; background:var(--card); color:var(--text);
+    font-size:15px; font-weight:600; cursor:pointer; text-align:center; display:inline-flex; align-items:center; justify-content:center; gap:6px;
+  }
+  button.primary { background:var(--accent); border-color:var(--accent); color:#fff; grid-column:1 / -1; font-size:16px; padding:14px; }
+  button:disabled { opacity:.45; cursor:not-allowed; }
+  .file-btn { grid-column:1 / -1; background:var(--card); font-size:14px; font-weight:500; }
+
+  .status { font-size:13px; color:var(--sub); margin:10px 2px; min-height:20px; }
+  .status.err { color:var(--err); }
+
+  .card { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:14px; margin-top:12px; }
+  .card h2 { font-size:13px; margin:0 0 10px; color:var(--sub); font-weight:600; display:flex; justify-content:space-between; align-items:center; }
+
+  .answer { border:2px solid var(--ok); border-radius:12px; padding:12px; }
+  .answer .lab { font-size:11px; color:var(--sub); }
+  .answer .ans { font-size:21px; font-weight:700; color:var(--ok); margin:2px 0 6px; word-break:keep-all; }
+  .answer .q { font-size:13px; color:var(--sub); margin-bottom:6px; }
+  .answer .exp { font-size:14px; }
+  .empty { color:var(--sub); padding:16px 0; text-align:center; font-size:13px; }
+
+  .hist-item { border-top:1px solid var(--line); padding:10px 0 4px; margin-top:10px; font-size:13px; }
+  .hist-item b { color:var(--ok); }
+
+  details summary { cursor:pointer; font-size:13px; font-weight:600; color:var(--sub); list-style:none; }
+  details summary::-webkit-details-marker { display:none; }
+  label { display:block; font-size:12px; color:var(--sub); margin:10px 0 4px; }
+  input[type=password], select, input[type=number] {
+    width:100%; padding:10px; border:1px solid var(--line); border-radius:10px; background:var(--bg); color:var(--text); font-size:14px;
+  }
+  .check { display:flex; gap:8px; align-items:center; font-size:13px; margin-top:10px; color:var(--text); }
+  .note { font-size:12px; color:var(--sub); margin-top:12px; line-height:1.5; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>카메라 퀴즈 도우미</h1>
+    <span class="badge">Gemini Vision</span>
+  </header>
+
+  <div class="cam-box">
+    <video id="video" autoplay muted playsinline></video>
+    <div class="guide"></div>
+    <div class="guide-label" id="guideLabel">카메라를 켜고 문제를 화면 안에 맞춰주세요</div>
+  </div>
+
+  <div class="controls">
+    <button class="primary" id="solveBtn" disabled>📸 지금 촬영해서 풀기</button>
+    <button id="startBtn">카메라 켜기</button>
+    <button id="flipBtn" disabled>🔄 전/후면 전환</button>
+    <label class="file-btn">
+      🖼️ 기본 카메라로 찍어 풀기 (HTTPS 불필요)
+      <input type="file" id="fileInput" accept="image/*" capture="environment" hidden>
+    </label>
+  </div>
+
+  <div class="status" id="status">API 키를 확인한 뒤 '카메라 켜기'를 누르세요.</div>
+
+  <div class="card">
+    <h2>풀이 결과</h2>
+    <div id="current"><div class="empty">아직 풀이한 문제가 없습니다.</div></div>
+    <div id="history"></div>
+  </div>
+
+  <div class="card">
+    <details id="settingsBox" open>
+      <summary>⚙️ API 키 및 인식 설정 (눌러서 접기/펴기)</summary>
+      <label for="apiKey">Google AI Studio API 키 (기기에만 저장)</label>
+      <input type="password" id="apiKey" placeholder="AIza..." autocomplete="off">
+
+      <label for="model">기본 모델</label>
+      <select id="model">
+        <option value="gemini-3.5-flash-lite">Gemini 3.5 Flash-Lite (빠르고 경제적)</option>
+        <option value="gemini-3.5-flash">Gemini 3.5 Flash (균형 잡힌 추론)</option>
+        <option value="gemini-3.5-pro">Gemini 3.5 Pro (고난도 수식·추론 우선)</option>
+      </select>
+
+      <label class="check"><input type="checkbox" id="autoSteady"> 폰을 가만히 멈추면 자동으로 인식해서 풀기</label>
+      <label class="check"><input type="checkbox" id="fallback" checked> 서버 혼잡 시 다른 모델로 자동 재시도</label>
+    </details>
+  </div>
+
+  <div class="note">
+    · <b>실시간 카메라 켜기</b>는 모바일 브라우저 보안 정책상 <code>https://</code> 주소(예: GitHub Pages)에서 열어야 작동합니다.<br>
+    · 로컬 파일(<code>file://</code>)로 직접 열었을 때는 위의 <b>'기본 카메라로 찍어 풀기'</b> 버튼을 사용하면 바로 작동합니다.
+  </div>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+const video = $('video');
+const currentEl = $('current');
+const historyEl = $('history');
+
+let stream = null, timer = null, busy = false;
+let facingMode = 'environment';
+let prev = null, steadyCount = 0, solvedThisHold = false;
+
+const small = document.createElement('canvas'); small.width = 48; small.height = 36;
+const sctx = small.getContext('2d', { willReadFrequently: true });
+
+// 설정 복원
+try {
+  const savedKey = localStorage.getItem('qh_gemini_key') || '';
+  $('apiKey').value = savedKey;
+  if (savedKey) $('settingsBox').open = false;
+
+  const savedModel = localStorage.getItem('qh_gemini_model');
+  const validModels = Array.from($('model').options).map(o => o.value);
+  $('model').value = validModels.includes(savedModel) ? savedModel : 'gemini-3.5-flash-lite';
+  localStorage.setItem('qh_gemini_model', $('model').value);
+} catch (e) {}
+
+$('apiKey').addEventListener('change', () => {
+  try { localStorage.setItem('qh_gemini_key', $('apiKey').value.trim()); } catch (e) {}
+});
+$('model').addEventListener('change', () => {
+  try { localStorage.setItem('qh_gemini_model', $('model').value); } catch (e) {}
+});
+
+function setStatus(msg, err = false) {
+  const el = $('status');
+  el.textContent = msg;
+  el.className = 'status' + (err ? ' err' : '');
+}
+
+async function startCamera() {
+  if (!$('apiKey').value.trim()) {
+    $('settingsBox').open = true;
+    setStatus('먼저 아래 설정에서 Gemini API 키를 입력하세요.', true);
+    return;
+  }
+  stopCamera(false);
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({
+      video: {
+        facingMode: { ideal: facingMode },
+        width: { ideal: 1920 },
+        height: { ideal: 1080 }
+      },
+      audio: false
+    });
+  } catch (e) {
+    setStatus('카메라 접근 실패: HTTPS 환경인지 확인하거나 아래 사진 촬영 버튼을 쓰세요. (' + e.message + ')', true);
+    return;
+  }
+
+  video.srcObject = stream;
+  prev = null; steadyCount = 0; solvedThisHold = false;
+  $('startBtn').textContent = '⏹️ 카메라 끄기';
+  $('flipBtn').disabled = false;
+  $('solveBtn').disabled = false;
+  $('guideLabel').textContent = '문제를 점선 안에 맞추고 촬영 버튼을 누르세요';
+  setStatus('카메라 준비 완료.');
+
+  timer = setInterval(checkStability, 600);
+}
+
+function stopCamera(updateUi = true) {
+  clearInterval(timer); timer = null;
+  if (stream) stream.getTracks().forEach(t => t.stop());
+  stream = null; video.srcObject = null;
+  if (updateUi) {
+    $('startBtn').textContent = '카메라 켜기';
+    $('flipBtn').disabled = true;
+    $('solveBtn').disabled = true;
+    $('guideLabel').textContent = '카메라가 꺼져 있습니다';
+    setStatus('카메라 중지됨');
+  }
+}
+
+// 손떨림 안정화 감지 (자동 인식 체크 시 작동)
+function checkStability() {
+  if (!stream || !video.videoWidth || !$('autoSteady').checked || busy) return;
+  sctx.drawImage(video, 0, 0, 48, 36);
+  const d = sctx.getImageData(0, 0, 48, 36).data;
+  if (prev) {
+    let sum = 0;
+    for (let i = 0; i < d.length; i += 4) {
+      sum += Math.abs(d[i] - prev[i]) + Math.abs(d[i+1] - prev[i+1]) + Math.abs(d[i+2] - prev[i+2]);
+    }
+    const diff = sum / (48 * 36 * 3);
+    if (diff > 6) {
+      // 폰을 움직이는 중 -> 다음 정지 때 새로 풀 수 있도록 초기화
+      steadyCount = 0;
+      solvedThisHold = false;
+    } else {
+      steadyCount++;
+      if (steadyCount >= 2 && !solvedThisHold) {
+        solvedThisHold = true;
+        solveFromVideo();
+      }
+    }
+  }
+  prev = new Uint8ClampedArray(d);
+}
+
+function grabVideoFrame() {
+  const maxW = 1440;
+  const scale = Math.min(1, maxW / video.videoWidth);
+  const c = document.createElement('canvas');
+  c.width = Math.round(video.videoWidth * scale);
+  c.height = Math.round(video.videoHeight * scale);
+  c.getContext('2d').drawImage(video, 0, 0, c.width, c.height);
+  return c.toDataURL('image/jpeg', 0.88).split(',')[1];
+}
+
+function resizeImageFile(file) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    const url = URL.createObjectURL(file);
+    img.onload = () => {
+      const maxW = 1440;
+      const scale = Math.min(1, maxW / img.width);
+      const c = document.createElement('canvas');
+      c.width = Math.round(img.width * scale);
+      c.height = Math.round(img.height * scale);
+      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+      URL.revokeObjectURL(url);
+      resolve(c.toDataURL('image/jpeg', 0.88).split(',')[1]);
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('이미지를 읽을 수 없습니다.')); };
+    img.src = url;
+  });
+}
+
+const PROMPT = '카메라로 찍은 학습 문제 이미지입니다. 문제가 보이면 정확히 풀어주세요. 반드시 아래 JSON 형식으로만 응답하세요.\n' +
+  '{"found": true 또는 false, "question": "문제 요약(한 줄)", "answer": "정답(객관식이면 번호와 보기 내용)", "explanation": "풀이 근거를 1~3문장으로"}\n' +
+  '이미지에 풀 수 있는 문제가 없으면 {"found": false} 만 출력하세요. 한국어로 답하세요.';
+
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+async function requestGemini(apiKey, model, imgData) {
+  const url = 'https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(model) + ':generateContent?key=' + encodeURIComponent(apiKey);
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      contents: [{
+        parts: [
+          { inline_data: { mime_type: 'image/jpeg', data: imgData } },
+          { text: PROMPT }
+        ]
+      }],
+      generationConfig: {
+        responseMimeType: 'application/json',
+        maxOutputTokens: 900,
+        temperature: 0.2
+      }
+    })
+  });
+  const json = await res.json();
+  if (!res.ok) {
+    const err = new Error(json.error?.message || ('HTTP ' + res.status));
+    err.status = res.status;
+    throw err;
+  }
+  return json;
+}
+
+async function analyzeImage(imgData) {
+  if (busy) return;
+  const apiKey = $('apiKey').value.trim();
+  if (!apiKey) {
+    $('settingsBox').open = true;
+    setStatus('먼저 API 키를 입력하세요.', true);
+    return;
+  }
+
+  busy = true;
+  $('solveBtn').disabled = true;
+
+  const primaryModel = $('model').value;
+  const allModels = ['gemini-3.5-flash-lite', 'gemini-3.5-flash', 'gemini-3.5-pro'];
+  const queue = $('fallback').checked
+    ? [primaryModel, ...allModels.filter(m => m !== primaryModel)]
+    : [primaryModel];
+
+  try {
+    let json = null, usedModel = primaryModel, lastErr = null;
+    for (let i = 0; i < queue.length; i++) {
+      usedModel = queue[i];
+      setStatus(i === 0 ? 'Gemini가 문제를 읽고 푸는 중…' : '서버 혼잡으로 ' + usedModel + ' 모델로 재시도 중…');
+      try {
+        json = await requestGemini(apiKey, usedModel, imgData);
+        break;
+      } catch (e) {
+        lastErr = e;
+        const isOverloaded = e.status === 503 || e.status === 429 || /high demand|overloaded|try again/i.test(e.message);
+        if (isOverloaded && i < queue.length - 1) {
+          await sleep(1000);
+          continue;
+        }
+        throw e;
+      }
+    }
+
+    if (!json) throw lastErr || new Error('응답을 받지 못했습니다.');
+
+    const text = (json.candidates?.[0]?.content?.parts || []).map(p => p.text || '').join('');
+    const m = text.match(/\{[\s\S]*\}/);
+    if (!m) throw new Error('응답을 해석하지 못했습니다.');
+
+    const r = JSON.parse(m[0]);
+    if (!r.found) {
+      setStatus('화면에서 문제를 찾지 못했습니다. 글자가 선명하게 보이도록 다시 비춰주세요.', true);
+    } else {
+      showResult(r);
+      setStatus('풀이 완료 (' + usedModel + ')');
+      if (navigator.vibrate) navigator.vibrate(50);
+    }
+  } catch (e) {
+    setStatus('오류: ' + e.message, true);
+  } finally {
+    busy = false;
+    if (stream) $('solveBtn').disabled = false;
+  }
+}
+
+function solveFromVideo() {
+  if (!stream || !video.videoWidth) return;
+  analyzeImage(grabVideoFrame());
+}
+
+function esc(s) {
+  return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+
+function showResult(r) {
+  const key = (r.question || '') + '|' + (r.answer || '');
+  const old = currentEl.dataset.r ? JSON.parse(currentEl.dataset.r) : null;
+  if (old && (old.question + '|' + old.answer) !== key) {
+    const h = document.createElement('div');
+    h.className = 'hist-item';
+    h.innerHTML = '<div>' + esc(old.question) + '</div><b>' + esc(old.answer) + '</b>';
+    historyEl.prepend(h);
+  }
+  currentEl.dataset.r = JSON.stringify(r);
+  currentEl.innerHTML =
+    '<div class="answer"><div class="lab">정답</div><div class="ans">' + esc(r.answer) + '</div>' +
+    '<div class="q">' + esc(r.question) + '</div><div class="exp">' + esc(r.explanation) + '</div></div>';
+}
+
+$('startBtn').addEventListener('click', () => {
+  if (stream) stopCamera(true);
+  else startCamera();
+});
+
+$('flipBtn').addEventListener('click', () => {
+  facingMode = (facingMode === 'environment') ? 'user' : 'environment';
+  startCamera();
+});
+
+$('solveBtn').addEventListener('click', solveFromVideo);
+
+$('fileInput').addEventListener('change', async (e) => {
+  const file = e.target.files?.[0];
+  if (!file) return;
+  try {
+    setStatus('사진 처리 중…');
+    const imgData = await resizeImageFile(file);
+    await analyzeImage(imgData);
+  } catch (err) {
+    setStatus('오류: ' + err.message, true);
+  } finally {
+    e.target.value = '';
+  }
+});
+</script>
+</body>
+</html>
